@@ -1,0 +1,87 @@
+package com.example.demo.service;
+
+import com.example.demo.entity.PuntoVenta;
+import com.example.demo.entity.RutaMinima;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.RedisTemplate;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class CostoServiceTest {
+
+    @Mock
+    private RedisTemplate<String, Object> redisTemplate;
+
+    @Mock
+    private HashOperations<String, Object, Object> hashOperations;
+
+    @Mock
+    private PuntoVentaService puntoVentaService;
+
+    @InjectMocks
+    private CostoService costoService;
+
+    @BeforeEach
+    void setUp() {
+        // Necesario para que redisTemplate.opsForHash() no devuelva null
+        when(redisTemplate.opsForHash()).thenReturn(hashOperations);
+    }
+
+    @Test
+    void testEncontrarRutaMinimaExitosa() {
+        // ARRANGE: Configuramos un escenario simple: 1 -> 2 (costo 2), 2 -> 3 (costo 5)
+        // Por ende, de 1 a 3 el costo debe ser 7.0
+        
+        Map<Object, Object> costosDesde1 = new HashMap<>();
+        costosDesde1.put("2", "2.0");
+        
+        Map<Object, Object> costosDesde2 = new HashMap<>();
+        costosDesde2.put("1", "2.0");
+        costosDesde2.put("3", "5.0");
+
+        Map<Object, Object> costosDesde3 = new HashMap<>();
+        costosDesde3.put("2", "5.0");
+
+        // Simulamos las respuestas de Redis para cada nodo
+        when(hashOperations.entries("costos:1")).thenReturn(costosDesde1);
+        when(hashOperations.entries("costos:2")).thenReturn(costosDesde2);
+        when(hashOperations.entries("costos:3")).thenReturn(costosDesde3);
+
+        // Simulamos los nombres de los puntos para el "Enriquecimiento"
+        when(puntoVentaService.obtenerPunto(1)).thenReturn(new PuntoVenta(1, "CABA"));
+        when(puntoVentaService.obtenerPunto(2)).thenReturn(new PuntoVenta(2, "GBA_1"));
+        when(puntoVentaService.obtenerPunto(3)).thenReturn(new PuntoVenta(3, "GBA_2"));
+
+        // ACT: Ejecutamos el algoritmo
+        RutaMinima resultado = costoService.encontrarRutaMinima(1, 3);
+
+        // ASSERT: Verificamos resultados
+        assertNotNull(resultado);
+        assertEquals(7.0, resultado.getCostoMinimo(), "El costo de 1 a 3 debería ser 7.0");
+        assertEquals(3, resultado.getCamino().size(), "El camino debería tener 3 paradas");
+        assertEquals("CABA", resultado.getCamino().get(0));
+        assertEquals("GBA_2", resultado.getCamino().get(2));
+    }
+
+    @Test
+    void testRutaInexistente() {
+        // Caso donde un punto no tiene conexión con otro (ej. Isla)
+        when(hashOperations.entries("costos:1")).thenReturn(new HashMap<>());
+
+        RutaMinima resultado = costoService.encontrarRutaMinima(1, 99);
+
+        assertTrue(resultado.getMensaje().contains("No existe ruta"));
+        assertNull(resultado.getCamino());
+    }
+}
